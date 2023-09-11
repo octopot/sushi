@@ -41,6 +41,11 @@ and PR-22 to PR-25 passed; #13, #14 and #15 are closed.
   and the window closing after **Copy** and **Save…** with the report kept,
   came after that look: the tests and `tests/stage/report.sh` cover them,
   nobody has pressed them in the app.
+- [ ] **Whether the settings window and the report helped**, on 2026-12-24:
+  ask the people who use Sushi whether they changed a setting or connected a
+  provider without help, and read the reports that came through **Report a
+  problem…**; each should be enough to start on without terminal output. No
+  reports means no data, not success.
 - [ ] **Scenarios an agent can run** (#18): every scenario in
   `docs/specs/*.feature` is tagged `@hands`. Each one the app lets an agent
   drive moves to `@agent`, and the checklist of a release shrinks by it.
@@ -89,6 +94,13 @@ touching Sushi; the note says so.
   Sushi's own entry. Not tried live. If the next launch falls back to
   ⌃⇧Space with "Another app already remaps Caps Lock", the check in
   `sushi_caps_take` is the place to look.
+- [ ] **The criteria of #2 against evidence.** #2 closed with none of its
+  nine criteria ticked, so `roadmap` warns `issue-criteria-open` on M1.
+  Tick a criterion only with its evidence named in a comment on #2: a run in
+  [the runs](../docs/specs/runs.md), a test such as `a_held_key_toggles_once`
+  in `hotkey.rs`, or the release that shipped it; the menu switch held in
+  v0.2.0 and moved to Settings ▸ Keyboard in v0.3.0. The two checks above
+  stay open until they are run.
 
 ### After v0.1.1
 
@@ -128,11 +140,21 @@ opened it again with the signature intact.
 
 Dismissed on 2026-11-19 with the reasons on each alert; none reaches the app.
 
-- [ ] **A Nextra release after 4.6.1**: move the Zod override in
-  `docs/package.json` to `4.6.6` or later, or drop it, and check the static
-  export ([docs README](../docs/README.md)). Proven when the site builds and
-  the Zod alert does not come back. On 2026-11-23 Nextra 4.6.1 is still the
-  latest.
+- [ ] **On the first Nextra release after 4.6.1** (shuding/nextra#4990): move
+  the `nextra-theme-docs` override in `docs/package.json` to zod 4.6.6 or
+  later, or drop it, and drop the katex and minimatch overrides its own
+  ranges cover. Proven when `npm audit` in `docs/` is clean and the site
+  builds.
+
+Overrides in `docs/package.json`:
+
+| Package | Override | Why |
+| --- | --- | --- |
+| katex | `^0.18.2` | advisories below 0.18.2; Nextra and mermaid ask for 0.16 |
+| minimatch | `^11.0.1` | advisories below 11.0.1; Nextra → ts-morph asks for 10 |
+| zod | `4.1.12` under `nextra-theme-docs` | **kept vulnerable on purpose**: newer zod breaks Nextra 4.6.1 (shuding/nextra#5036). It validates the repository's own config at build time only; the alert (GHSA-mrhx-c7xc-m3w5) is dismissed as a tolerable risk |
+| @xmldom/xmldom | `^0.9.12` under `speech-rule-engine@4.1.4` | advisories of the version speech-rule-engine asks for |
+
 - [ ] **Tauri on gtk 0.19 or later, or a Linux build of Sushi**: glib 0.18
   (GHSA-wrw7-89jp-8q8g) comes only through gtk for Linux, and
   `cargo tree -i glib --target aarch64-apple-darwin` is empty. When either
@@ -160,3 +182,20 @@ Dismissed on 2026-11-19 with the reasons on each alert; none reaches the app.
   `brew upgrade`: it needs its own signing key pair (`TAURI_SIGNING_PRIVATE_KEY`)
   and an update manifest published with each release. File it when the owner
   wants updates outside Homebrew.
+
+## Checks by occasion
+
+Not open work: what to check each time the occasion comes.
+
+### After Dependabot fails or a security alert opens
+
+A security update of a transitive dependency of `docs/` fails with
+`security_update_not_possible` when its parent pins an older range.
+
+- [ ] **Lift it with `overrides`** in `docs/package.json`, then `npm install`
+  and `npm audit` in `docs/`, and build the site. Proven when `npm ls <name>`
+  shows the patched version and the site builds; add a row to the table of
+  overrides above.
+- [ ] **When an override cannot be lifted** (the site breaks), dismiss the
+  alert as a tolerable risk with the reason and the upstream issue, and say
+  so in the table.
