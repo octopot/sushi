@@ -366,9 +366,22 @@ Ollama running, ⌘↵ pastes the result into the previous app, and the library
 
 Add a row for "Latest contributions" in the
 [kamilsk/kamilsk](https://github.com/kamilsk/kamilsk) profile README, in its
-local checkout, stage it with the message
-`chore: add new contribution log entry` and hand over the commit command.
-For example, with the date, emoji and phrase to be chosen at release time:
+local checkout, stage it and hand over the commit command with a message
+that tells the release:
+
+```text
+chore: add sushi vX.Y.Z to contribution log
+
+Announce vX.Y.Z, "Slogan.": what the user gets from the release, in one
+or two sentences of the note's scope, wrapped at 72 columns.
+
+Other changes of the table, if any, such as a row grouped under its date.
+
+Release notes: https://github.com/octopot/sushi/releases/tag/vX.Y.Z
+```
+
+For example, the row, with the date, emoji and phrase to be chosen at
+release time:
 
 ```md
 | 2026-11-20   | 🍣 [sushi][]                 | [v0.1.0][os010]                   | A prompt composer one keystroke away      |
@@ -376,7 +389,9 @@ For example, with the date, emoji and phrase to be chosen at release time:
 [os010]:  https://github.com/octopot/sushi/releases/tag/v0.1.0
 ```
 
-Newest first, one row per release day; a prerelease gets no row. The
+Newest first, one row per release day; a prerelease gets no row. Another
+project released the same day keeps its row under the date's first one, with
+`↳` in place of the date. The
 reference label is `o` + project initials + version digits. Notes is a short
 phrase, no longer than the existing ones, saying what the user gets. Follow
 the emoji and the column widths of the existing rows.
