@@ -54,8 +54,9 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: node .github/scripts/release.mjs preflight v0.0.0
-      # proves the App is still installed on the tap with write access
+      # proves the App is still installed on the tap
       - name: Mint the tap token
+        id: brew
         if: (success() || failure()) && steps.preflight.outcome == 'success'
         uses: actions/create-github-app-token@v3.4.0
         with:
@@ -63,4 +64,48 @@ jobs:
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: ${{ steps.preflight.outputs.tap-owner }}
           repositories: ${{ steps.preflight.outputs.tap-name }}
-          permission-contents: write
+      - name: Verify channel admission
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' }}
+        shell: bash
+        env:
+          TAP_REPOSITORY: ${{ steps.preflight.outputs.tap-owner }}/${{ steps.preflight.outputs.tap-name }}
+          BREW_TOKEN: ${{ steps.brew.outputs.token }}
+        run: |
+          check() {
+            local catalog=$1 variable=$2 token=$3
+            if [[ -z "$token" ]]; then
+              printf '::error::%s: App token was not minted for %s\n' "$catalog" "$variable"
+              return 1
+            fi
+            local vars
+            if ! vars=$(GH_TOKEN="$token" gh api --paginate "repos/$catalog/actions/organization-variables?per_page=100"); then
+              printf '::error::%s: cannot read organization variables for %s\n' "$catalog" "$variable"
+              return 1
+            fi
+            local raw
+            if ! raw=$(jq -sr --arg variable "$variable" '([.[].variables[] | select(.name == $variable) | .value] | first) // empty' <<< "$vars") || [[ -z "$raw" ]]; then
+              printf '::error::%s has no %s shared with it, or the App cannot read it\n' "$catalog" "$variable"
+              return 1
+            fi
+            local status
+            if ! status=$(jq -er --arg id "$GITHUB_REPOSITORY_ID" --arg repo "$GITHUB_REPOSITORY" '
+              if type == "object" and has($id) then
+                if (.[$id] | type) == "string" and (.[$id] | ascii_downcase) == ($repo | ascii_downcase) then "match" else "stale" end
+              else
+                empty
+              end
+            ' <<< "$raw" 2>/dev/null); then
+              printf '::error::%s does not admit %s (repository %s) through %s\n' \
+                "$catalog" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY_ID" "$variable"
+              return 1
+            fi
+            if [[ "$status" == "stale" ]]; then
+              printf '::error title=%s::%s admits repository %s under a stale owner/repo label (expected %s); update the label in %s\n' \
+                "$variable" "$catalog" "$GITHUB_REPOSITORY_ID" "$GITHUB_REPOSITORY" "$variable"
+              return 1
+            fi
+            printf '%s: admission verified via %s\n' "$catalog" "$variable"
+          }
+          failed=0
+          check "$TAP_REPOSITORY" PUB_BREW "$BREW_TOKEN" || failed=1
+          exit "$failed"

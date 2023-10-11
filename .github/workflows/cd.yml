@@ -34,10 +34,6 @@ jobs:
       PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     outputs:
       cask: ${{ steps.preflight.outputs.cask }}
-      tap-owner: ${{ steps.preflight.outputs.tap-owner }}
-      tap-name: ${{ steps.preflight.outputs.tap-name }}
-      asset: ${{ steps.package.outputs.asset }}
-      version: ${{ steps.package.outputs.version }}
 
     steps:
       - name: Checkout the repository
@@ -71,8 +67,8 @@ jobs:
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
           TAG: ${{ env.PUBLISH == 'true' && github.ref_name || '' }}
         run: node .github/scripts/release.mjs preflight ${TAG:+"${TAG}"}
-      # proves the App is installed on the tap with write access before the
-      # build; the tap job mints its own token after the release
+      # proves the App is installed on the tap before the build; cd.hub.yml
+      # mints its own token after the release
       - name: Mint the tap token
         if: env.PUBLISH == 'true' && steps.preflight.outputs.cask == 'true'
         uses: actions/create-github-app-token@v3.4.0
@@ -81,7 +77,6 @@ jobs:
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: ${{ steps.preflight.outputs.tap-owner }}
           repositories: ${{ steps.preflight.outputs.tap-name }}
-          permission-contents: write
       - name: Set up GitHub Pages
         if: env.PUBLISH == 'true'
         id: pages
@@ -198,6 +193,7 @@ jobs:
       # draft that the rerun replaces; a published release is frozen and a
       # rerun leaves it as it is
       - name: Publish the release
+        id: publish
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -217,6 +213,7 @@ jobs:
                 }
               done
               echo "::notice title=Release::${tag} is already published; leaving it as it is"
+              echo "reused=true" >> "${GITHUB_OUTPUT}"
               exit 0
             fi
           fi
@@ -228,77 +225,61 @@ jobs:
             --verify-tag --draft --title "${RELEASE_TITLE}" --notes-file "${RELEASE_NOTES}" "${latest[@]}"
           gh release edit "${tag}" --draft=false "${latest[@]}"
 
-  # a job of its own: if publishing fails after the release is out, rerun
-  # only this job (gh run rerun <id> --failed); the tap keeps stable
-  # releases only
-  tap:
-    name: Publishing the cask
-    needs: [ release ]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-      && !contains(github.ref_name, '-') && needs.release.outputs.cask == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout the repository
-        uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false }
-      - name: Set up Node.js environment
-        uses: actions/setup-node@v7.1.0
-        with: { node-version: 24, package-manager-cache: false }
-      # the cask describes the bytes users download, so its sha256 comes
-      # from the published release, never from this run's build
-      - name: Read the published checksum
-        id: asset
+      # the cask describes the bytes users download: on a fresh release that is
+      # artifacts/sushi.rb from this build; on a rerun over an already-published
+      # release, re-render it from the published checksums and archive
+      - name: Prepare the cask for the tap
+        if: env.PUBLISH == 'true' && !contains(github.ref_name, '-') && steps.preflight.outputs.cask == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET: ${{ needs.release.outputs.asset }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          REUSED: ${{ steps.publish.outputs.reused }}
         run: |
-          dir="$(mktemp -d)"
-          gh release download "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" -D "${dir}" -p checksums.txt -p "${ASSET}"
-          (cd "${dir}" && sha256sum --check --strict checksums.txt)
-          sha="$(awk -v a="${ASSET}" '$2 == a || $2 == "*" a { print $1 }' "${dir}/checksums.txt")"
-          [ -n "${sha}" ] || { echo "::error::checksums.txt names no ${ASSET}"; exit 1; }
-          echo "sha256=${sha}" >> "${GITHUB_OUTPUT}"
-          # the signing mode of the published bytes, not of this run's
-          # secrets: stapler leaves the notarization ticket in
-          # Contents/CodeResources, an ad-hoc build has none
-          if unzip -Z1 "${dir}/${ASSET}" | grep -qx 'Sushi.app/Contents/CodeResources'; then
-            echo 'signing=developer-id' >> "${GITHUB_OUTPUT}"
+          mkdir -p dist/homebrew/Casks
+          if [ "${REUSED}" = true ]; then
+            dir="$(mktemp -d)"
+            gh release download "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" -D "${dir}" -p checksums.txt -p "${ASSET}"
+            (cd "${dir}" && shasum -a 256 --check --strict checksums.txt)
+            sha="$(awk -v a="${ASSET}" '$2 == a || $2 == "*" a { print $1 }' "${dir}/checksums.txt")"
+            [ -n "${sha}" ] || { echo "::error::checksums.txt names no ${ASSET}"; exit 1; }
+            # the signing mode of the published bytes, not of this run's
+            # secrets: stapler leaves the notarization ticket in
+            # Contents/CodeResources, an ad-hoc build has none
+            unzip -Z1 "${dir}/${ASSET}" > "${dir}/files.txt"
+            if grep -qx 'Sushi.app/Contents/CodeResources' "${dir}/files.txt"; then
+              signing=developer-id
+            else
+              signing=adhoc
+            fi
+            node .github/scripts/release.mjs cask --version "${GITHUB_REF_NAME#v}" --sha256 "${sha}" \
+              --signing "${signing}" --out dist/homebrew/Casks/sushi.rb
           else
-            echo 'signing=adhoc' >> "${GITHUB_OUTPUT}"
+            (cd artifacts && shasum -a 256 --check --strict checksums.txt)
+            cp artifacts/sushi.rb dist/homebrew/Casks/sushi.rb
           fi
-      - name: Render the cask
-        env:
-          SHA256: ${{ steps.asset.outputs.sha256 }}
-          SIGNING: ${{ steps.asset.outputs.signing }}
-        run: |
-          node .github/scripts/release.mjs cask --version "${GITHUB_REF_NAME#v}" --sha256 "${SHA256}" \
-            --signing "${SIGNING}" --out "${RUNNER_TEMP}/sushi.rb"
-          cat "${RUNNER_TEMP}/sushi.rb"
-      - name: Mint the tap token
-        id: tap
-        uses: actions/create-github-app-token@v3.4.0
+          cat dist/homebrew/Casks/sushi.rb
+      - name: Keep the package file for the tap
+        if: env.PUBLISH == 'true' && !contains(github.ref_name, '-') && steps.preflight.outputs.cask == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
-          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
-          owner: ${{ needs.release.outputs.tap-owner }}
-          repositories: ${{ needs.release.outputs.tap-name }}
-          permission-contents: write
-      # the contents API with the App token and no author: GitHub signs the
-      # commit as the App; the same cask again is a no-op, an older one is
-      # refused
-      - name: Publish the cask
-        env:
-          GH_TOKEN: ${{ steps.tap.outputs.token }}
-        run: node .github/scripts/release.mjs tap "${RUNNER_TEMP}/sushi.rb" --version "${GITHUB_REF_NAME#v}"
+          name: homebrew
+          path: dist/homebrew/
+          if-no-files-found: error
+          retention-days: 30
+
+  hub:
+    needs: [ release ]
+    if: ${{ !cancelled() && needs.release.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release.outputs.cask == 'true' }}
+    uses: ./.github/workflows/cd.hub.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
 
   notify:
     name: Notifying
-    needs: [ release, tap ]
+    needs: [ release, hub ]
     runs-on: ubuntu-24.04
-    # success() is false when the tap job is skipped, on a prerelease or a
+    # success() is false when the hub job is skipped, on a prerelease or a
     # snapshot
     if: ${{ !cancelled() }}
 

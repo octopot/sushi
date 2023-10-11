@@ -37,9 +37,6 @@ on:
       - 'src/**'
       - 'tsconfig.json'
 
-  schedule:
-    - cron: 0 7 1 * * # at 07:00 on day-of-month 1, UTC
-
   workflow_call:
 
   workflow_dispatch:
