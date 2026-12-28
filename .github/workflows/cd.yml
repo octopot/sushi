@@ -71,7 +71,7 @@ jobs:
       # mints its own token after the release
       - name: Mint the tap token
         if: env.PUBLISH == 'true' && steps.preflight.outputs.cask == 'true'
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
